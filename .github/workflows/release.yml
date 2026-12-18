@@ -75,14 +75,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev pkg-config libglib2.0-dev
 
-      - name: Install LLVM (macOS)
+      - name: Use Xcode's libclang (macOS)
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          brew install llvm
-          LLVM_PREFIX="$(brew --prefix llvm)"
-          echo "LIBCLANG_PATH=$LLVM_PREFIX/lib" >> "$GITHUB_ENV"
-          echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
+          # Homebrew has no Intel LLVM bottle; avoid building it from source.
+          LIBCLANG_PATH="$(dirname "$(xcrun --find clang)")/../lib"
+          test -f "$LIBCLANG_PATH/libclang.dylib"
+          echo "LIBCLANG_PATH=$LIBCLANG_PATH" >> "$GITHUB_ENV"
 
       - name: Build the NIF
         shell: bash

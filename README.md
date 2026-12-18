@@ -26,7 +26,7 @@ Add `tyrex` to your dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:tyrex, "~> 0.4.0"}
+    {:tyrex, "~> 0.5.0"}
   ]
 end
 ```
@@ -39,7 +39,7 @@ with `Rustler dependency is needed to force the build.`:
 ```elixir
 def deps do
   [
-    {:tyrex, "~> 0.4.0"},
+    {:tyrex, "~> 0.5.0"},
     {:rustler, ">= 0.0.0", optional: true}
   ]
 end
