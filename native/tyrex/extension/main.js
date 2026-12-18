@@ -1,6 +1,9 @@
 import {randomUUID} from "node:crypto";
 
-import {op_apply} from "ext:core/ops";
+// ext:core/ops was frozen into Deno's snapshot before Tyrex registered its
+// op. Capture the live binding during bootstrap, before guest code runs.
+const {op_apply} = Deno.core.ops;
+delete Deno.core.ops.op_apply;
 
 globalThis.Tyrex = {
   _applications: {},

@@ -368,8 +368,7 @@ defmodule TyrexPermissionsTest do
     # `Deno[Deno.internal].core` instead. The previous version of this test
     # asserted `typeof Deno?.core?.ops?.op_apply == "undefined"`, which
     # short-circuits at the first hop and is therefore satisfied by every op
-    # name, including ops that demonstrably exist: `op_read_all` and
-    # `op_base64_encode` both answer `"undefined"` through that chain. It would
+    # name, including `op_set_exit_code`, which exists on the real table. It would
     # have stayed green with `op_apply` fully exposed. These two tests assert
     # against the namespace deno actually populates.
     test "op_apply is absent from the real op table with the bridge disabled" do
@@ -389,7 +388,7 @@ defmodule TyrexPermissionsTest do
       assert {:ok, "object"} = Tyrex.eval("typeof Deno[Deno.internal].core.ops", pid: pid)
 
       assert {:ok, "function"} =
-               Tyrex.eval("typeof Deno[Deno.internal].core.ops.op_base64_encode", pid: pid)
+               Tyrex.eval("typeof Deno[Deno.internal].core.ops.op_set_exit_code", pid: pid)
 
       # The claim itself.
       assert {:ok, "undefined"} =
@@ -415,7 +414,7 @@ defmodule TyrexPermissionsTest do
       assert {:ok, "object"} = Tyrex.eval("typeof Deno[Deno.internal].core.ops", pid: pid)
 
       assert {:ok, "function"} =
-               Tyrex.eval("typeof Deno[Deno.internal].core.ops.op_base64_encode", pid: pid)
+               Tyrex.eval("typeof Deno[Deno.internal].core.ops.op_set_exit_code", pid: pid)
 
       assert {:ok, "undefined"} =
                Tyrex.eval("typeof Deno[Deno.internal].core.ops.op_apply", pid: pid)
@@ -833,22 +832,11 @@ defmodule TyrexPermissionsTest do
     Tyrex.eval(code, pid: pid, timeout: 15_000)
   end
 
-  # The op table deno exposes to guest JS, in full. Pinned deliberately: nothing
-  # in tyrex keeps `op_apply` (or any other registered op) off this table —
-  # `deno_core` installs every registered op on `core.ops` unconditionally
-  # (`deno_core-0.391.0/src/runtime/bindings.rs`), and what empties it again is
-  # deno's own `removeImportedOps()`, which keeps a hardcoded `NOT_IMPORTED_OPS`
-  # allowlist and deletes every other key
-  # (`deno_runtime-0.246.0/js/99_main.js:500-556, 968`). The three names below are
-  # that allowlist intersected with what this build registers — deno's list, not
-  # tyrex's. So this is an upstream invariant tyrex neither states nor controls,
-  # and a deno bump that shortened the deletion would be silent without this
-  # assertion. It would expose `op_apply` (still allowlist-checked in Elixir, so
-  # not an escalation on its own) and, worse, `op_import_sync`, which drives a
-  # `LoadInit::Side` load — the one load shape `PermissionedModuleLoader` does not
-  # check, i.e. an unchecked read of any file the BEAM user can read.
+  # Pin the entire guest-visible table after Deno's removeImportedOps() and
+  # Tyrex's desktop cleanup. A runtime upgrade must not silently expose new
+  # capabilities, including op_apply and op_import_sync, to guest code.
   defp assert_op_table_pinned(pid) do
-    assert {:ok, ["op_base64_encode", "op_napi_open", "op_set_exit_code"]} =
+    assert {:ok, ["op_base64_encode_from_buffer", "op_napi_open", "op_set_exit_code"]} =
              Tyrex.eval("Object.keys(Deno[Deno.internal].core.ops).sort()", pid: pid)
   end
 end

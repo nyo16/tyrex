@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Updated the embedded runtime to the bindings from [Deno v2.9.9](https://github.com/denoland/deno/releases/tag/v2.9.9)
+  (`deno_runtime` 0.269.0, `deno_core` 0.414.0, `rusty_v8` 158.0.0).
+- Linux builds now use upstream V8 archives instead of compiling V8 from source.
+  CI and release builds use Rust 1.98.1 for macOS 27 compatibility.
+
 ## v0.4.0 (2026-08-16)
 
 Security and lifecycle release. Two independent reviews — an internal audit and
