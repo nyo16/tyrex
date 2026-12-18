@@ -1,6 +1,6 @@
 %{
-  "libtyrex-v0.4.0-nif-2.16-aarch64-apple-darwin.so.tar.gz" => "sha256:f8c12acbb39fc919ac74cfc1c831a37644fcf0a1d42b14be0fb877cd242e173f",
-  "libtyrex-v0.4.0-nif-2.16-aarch64-unknown-linux-gnu.so.tar.gz" => "sha256:1e7b3be414724b5de108b5d2dea53a595db02bf0c6cc92f06831870f4dd69d36",
-  "libtyrex-v0.4.0-nif-2.16-x86_64-apple-darwin.so.tar.gz" => "sha256:57147acbad95fafa8ed9a4c311bf5dae2f9af8570f83f3c8717bd31abb838820",
-  "libtyrex-v0.4.0-nif-2.16-x86_64-unknown-linux-gnu.so.tar.gz" => "sha256:0b17368f22d7160efa00392d827b0c9e4dcf551431319401bd2298f75f6a3cf3",
+  "libtyrex-v0.5.0-nif-2.16-aarch64-apple-darwin.so.tar.gz" => "sha256:57cdc760fa4cf4d6cac714d17c4e269aae510f978a2bc475368aed983b8e6476",
+  "libtyrex-v0.5.0-nif-2.16-aarch64-unknown-linux-gnu.so.tar.gz" => "sha256:10be135fcaaed1f7ea87af351a02496f71df75a48d0ddc34970202975708c523",
+  "libtyrex-v0.5.0-nif-2.16-x86_64-apple-darwin.so.tar.gz" => "sha256:c52ac0a166c3a6af7dada286240a1733812fb0a6029101b5675e1c14f58d20fc",
+  "libtyrex-v0.5.0-nif-2.16-x86_64-unknown-linux-gnu.so.tar.gz" => "sha256:9790ae78dea7be536b1ca2a4ebb843521baa4dc8b1f321b2ab34e8218c334261",
 }
