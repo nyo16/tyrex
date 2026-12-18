@@ -26,7 +26,7 @@ Add `tyrex` to your dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:tyrex, "~> 0.4.0"}
+    {:tyrex, "~> 0.5.0"}
   ]
 end
 ```
@@ -39,7 +39,7 @@ with `Rustler dependency is needed to force the build.`:
 ```elixir
 def deps do
   [
-    {:tyrex, "~> 0.4.0"},
+    {:tyrex, "~> 0.5.0"},
     {:rustler, ">= 0.0.0", optional: true}
   ]
 end
@@ -773,7 +773,7 @@ If your platform is not listed above, you'll need to build from source:
 
 ## Building from Source
 
-Requires Rust 1.92+, LLVM 20, and `{:rustler, ">= 0.0.0", optional: true}` in the
+Use Rust 1.98.1 (the version tested in CI), libclang, and `{:rustler, ">= 0.0.0", optional: true}` in the
 consuming project's `deps` (see [Installation](#installation) — tyrex's own
 `:rustler` is optional, so it is not installed for you):
 
@@ -784,16 +784,20 @@ mix deps.get
 mix compile
 ```
 
-> **Note:** The first build takes ~30-60 minutes because V8 is compiled from source.
+On the four targets above, Cargo downloads a matching V8 archive from the
+[rusty_v8 releases](https://github.com/denoland/rusty_v8/releases) rather than
+compiling V8 from source. On macOS 27, use Rust 1.98 or newer to avoid a
+[linker issue](https://github.com/rust-lang/rust/pull/158410) that prevents
+the BEAM from loading the NIF.
 
 On macOS, the system `libffi` is used automatically. On Linux, install build dependencies:
 
 ```bash
 # Ubuntu/Debian
-sudo apt-get install libffi-dev pkg-config libglib2.0-dev
+sudo apt-get install libclang-dev libffi-dev pkg-config libglib2.0-dev
 
 # Fedora
-sudo dnf install libffi-devel
+sudo dnf install clang-devel libffi-devel
 ```
 
 ## Releasing

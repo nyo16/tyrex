@@ -20,10 +20,9 @@ on:
   workflow_dispatch:
 
 env:
-  V8_TAG: "v146.4.0"
   # The NIF level *label* — not a switch. It is the value asserted in the
-  # packaged archive name ("...-nif-2.16-...") and the bucket for the Rust build
-  # cache key. Nothing reads it to configure a compiler: rustler removed env-var
+  # packaged archive name ("...-nif-2.16-...").
+  # Nothing reads it to configure a compiler: rustler removed env-var
   # NIF selection in 0.30, so the erl_nif API level is selected by the
   # `nif_version_2_16` Cargo feature on the `rustler` dependency in
   # native/tyrex/Cargo.toml. The two MUST be kept in agreement by hand — a
@@ -33,119 +32,10 @@ env:
   NIF_VERSION: "2.16"
 
 jobs:
-  # Build V8 archives with shared-library-compatible TLS model.
-  # V8's prebuilt static libraries use local-exec TLS (TPOFF32/TLSLE)
-  # which is incompatible with shared libraries loaded via dlopen (NIFs).
-  # Must build from the full rusty_v8 repo with v8_monolithic=true and
-  # v8_monolithic_for_shared_library=true to get local-dynamic TLS.
-  # Always runs on x86_64 — Chromium's internal toolchain (clang, rustc)
-  # is x86_64-only. Cross-compiles for aarch64 using Chromium's clang + sysroot.
-  build_v8:
-    name: V8 archive - ${{ matrix.target }}
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
-    steps:
-      - name: Cache V8 archive
-        id: v8-cache
-        uses: actions/cache@v4
-        with:
-          path: /tmp/v8-archives/librusty_v8_${{ matrix.target }}.a
-          key: v8-archive-${{ matrix.target }}-${{ env.V8_TAG }}-v4
-
-      - name: Install build dependencies
-        if: steps.v8-cache.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            python3 ninja-build pkg-config libglib2.0-dev git
-          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
-          chmod +x /tmp/llvm.sh
-          sudo /tmp/llvm.sh 20
-          echo "LIBCLANG_PATH=/usr/lib/llvm-20/lib" >> $GITHUB_ENV
-          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
-            sudo apt-get install -y gcc-aarch64-linux-gnu
-          fi
-
-      - name: Install Rust toolchain
-        if: steps.v8-cache.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.92.0
-          targets: ${{ matrix.target }}
-
-      - name: Clone rusty_v8
-        if: steps.v8-cache.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch ${{ env.V8_TAG }} --recurse-submodules \
-            https://github.com/denoland/rusty_v8.git /tmp/v8build
-
-      - name: Build V8 archive
-        if: steps.v8-cache.outputs.cache-hit != 'true'
-        working-directory: /tmp/v8build
-        run: |
-          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
-            mkdir -p .cargo
-            printf '[target.aarch64-unknown-linux-gnu]\nlinker = "aarch64-linux-gnu-gcc"\n' > .cargo/config.toml
-          fi
-
-          export V8_FROM_SOURCE=1
-          export EXTRA_GN_ARGS="v8_monolithic=true v8_monolithic_for_shared_library=true"
-          export PRINT_GN_ARGS=1
-          echo "Building V8 for ${{ matrix.target }}"
-          echo "V8_FROM_SOURCE=$V8_FROM_SOURCE"
-          echo "EXTRA_GN_ARGS=$EXTRA_GN_ARGS"
-
-          # Build will fail at bindgen step (Chromium libc++ headers incompatible
-          # with system libclang), but librusty_v8.a is produced before that.
-          # We only need the .a file; bindings come from the rusty_v8 release.
-          cargo build --release --target ${{ matrix.target }} 2>&1 || true
-
-          ARCHIVE=$(find target/${{ matrix.target }}/release/gn_out -name "librusty_v8.a" 2>/dev/null | head -1)
-          if [ -z "$ARCHIVE" ]; then
-            ARCHIVE=$(find target/release/gn_out -name "librusty_v8.a" 2>/dev/null | head -1)
-          fi
-          if [ -z "$ARCHIVE" ]; then
-            echo "ERROR: librusty_v8.a not found!"
-            find target/ -name "librusty_v8*" 2>/dev/null
-            exit 1
-          fi
-
-          # Note: the .a archive may still have TPOFF32 relocations even with
-          # v8_monolithic_for_shared_library=true. This is normal — the linker
-          # performs TLS relaxation when building the final .so. The meaningful
-          # check is on the output NIF .so (done in build_nif job).
-          echo "=== V8 archive info ==="
-          ls -lh "$ARCHIVE"
-          TPOFF=$(readelf -r "$ARCHIVE" 2>/dev/null | grep -c TPOFF32 || true)
-          echo "TPOFF32 in archive: $TPOFF (will be resolved by linker)"
-
-          mkdir -p /tmp/v8-archives
-          cp "$ARCHIVE" /tmp/v8-archives/librusty_v8_${{ matrix.target }}.a
-          ls -lh /tmp/v8-archives/librusty_v8_${{ matrix.target }}.a
-
-      - name: Upload V8 archive
-        uses: actions/upload-artifact@v5
-        with:
-          name: v8-archive-${{ matrix.target }}
-          path: /tmp/v8-archives/librusty_v8_${{ matrix.target }}.a
-
-  # Build NIF for all platforms.
-  # macOS: uses prebuilt V8 from crates.io (no custom V8 build needed).
-  # Linux: uses custom V8 archive from build_v8 job.
+  # rusty_v8 158 ships shared-library-compatible Linux archives. Let the
+  # locked crate select both the archive and bindings on every platform.
   build_nif:
-    # The literal 2.16 is unavoidable here: GitHub Actions does not expose the
-    # `env` context to a job `name:`. Every other occurrence is derived from
-    # env.NIF_VERSION.
     name: NIF 2.16 - ${{ matrix.target }} (${{ matrix.os }})
-    needs: [build_v8]
-    # `always()` exists so the Linux legs still reach the guard step below and
-    # report a clear error when build_v8 fails. It does not weaken the release
-    # gate: the guard exits non-zero, so build_nif fails, so the `publish` job
-    # (which has no `always()`) is skipped. Publishing stays all-or-nothing.
-    if: always()
     runs-on: ${{ matrix.os }}
 
     permissions:
@@ -159,109 +49,40 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: aarch64-apple-darwin,      os: macos-14,         platform: macos }
-          - { target: x86_64-apple-darwin,       os: macos-15,         platform: macos }
+          - { target: aarch64-apple-darwin,      os: macos-15,         platform: macos }
+          - { target: x86_64-apple-darwin,       os: macos-15-intel,   platform: macos }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, platform: linux }
           - { target: x86_64-unknown-linux-gnu,  os: ubuntu-24.04,     platform: linux }
 
     steps:
-      - name: Skip if V8 build failed (Linux only)
-        if: matrix.platform == 'linux' && needs.build_v8.result != 'success'
-        run: |
-          echo "::error::V8 build failed, cannot build Linux NIF"
-          exit 1
-
       - name: Checkout source code
         uses: actions/checkout@v6
 
       - name: Extract project version
         shell: bash
         run: |
-          echo "PROJECT_VERSION=$(sed -n 's/.*@version "\([^"]*\)".*/\1/p' mix.exs | head -n1)" >> $GITHUB_ENV
+          echo "PROJECT_VERSION=$(sed -n 's/.*@version "\([^"]*\)".*/\1/p' mix.exs | head -n1)" >> "$GITHUB_ENV"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.92.0
+          toolchain: 1.98.1
+          targets: ${{ matrix.target }}
 
-      - name: Add target
-        shell: bash
-        run: rustup target add ${{ matrix.target }}
-
-      # --- Linux-specific steps ---
-
-      - name: Download V8 archive
+      - name: Install native build dependencies (Linux)
         if: matrix.platform == 'linux'
-        uses: actions/download-artifact@v4
-        with:
-          name: v8-archive-${{ matrix.target }}
-          path: /tmp/v8-archives
-
-      - name: Download pre-generated V8 bindings
-        if: matrix.platform == 'linux'
-        shell: bash
-        run: |
-          BINDING_FILE="src_binding_release_${{ matrix.target }}.rs"
-          curl -L -o /tmp/v8-archives/$BINDING_FILE \
-            "https://github.com/denoland/rusty_v8/releases/download/${{ env.V8_TAG }}/$BINDING_FILE"
-          ls -lh /tmp/v8-archives/$BINDING_FILE
-
-      - name: Configure V8 archive
-        if: matrix.platform == 'linux'
-        shell: bash
-        run: |
-          ls -lh /tmp/v8-archives/
-          ARCHIVE="/tmp/v8-archives/librusty_v8_${{ matrix.target }}.a"
-          echo "RUSTY_V8_ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
-          echo "RUSTY_V8_SRC_BINDING_PATH=/tmp/v8-archives/src_binding_release_${{ matrix.target }}.rs" >> $GITHUB_ENV
-
-          # Note: .a archive may have TPOFF32 — linker resolves them in final .so
-          TPOFF=$(readelf -r "$ARCHIVE" 2>/dev/null | grep -c TPOFF32 || true)
-          echo "TPOFF32 in archive: $TPOFF (will be resolved by linker)"
-
-      - name: Install LLVM 20 (Linux)
-        if: matrix.platform == 'linux'
-        shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev
-          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
-          chmod +x /tmp/llvm.sh
-          sudo /tmp/llvm.sh 20
-          echo "LIBCLANG_PATH=/usr/lib/llvm-20/lib" >> $GITHUB_ENV
+          sudo apt-get install -y --no-install-recommends libclang-dev pkg-config libglib2.0-dev
 
-      # --- macOS-specific steps ---
-
-      - name: Install LLVM 20 (macOS)
+      - name: Use Xcode's libclang (macOS)
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          brew install llvm
-          LLVM_PREFIX="$(brew --prefix llvm)"
-          echo "LIBCLANG_PATH=$LLVM_PREFIX/lib" >> $GITHUB_ENV
-          echo "$LLVM_PREFIX/bin" >> $GITHUB_PATH
-
-      # --- Common build steps ---
-
-      # Deliberately NOT using Swatinem/rust-cache here. It is unsafe for this
-      # crate, and the failure is silent-then-fatal rather than slow:
-      #
-      # rusty_v8's build script reads RUSTY_V8_ARCHIVE (an out-of-tree file under
-      # /tmp) and emits a `-L` search path into its own OUT_DIR under target/.
-      # rust-cache preserves the build-script *fingerprint* but prunes that
-      # OUT_DIR, so on any run that restores a cache, cargo decides `v8` is
-      # up to date, replays the stale `-L`, and fails with
-      # `could not find native static library rusty_v8`.
-      #
-      # Observed exactly that on this workflow: the first run had no cache, built
-      # `v8` in 12m and passed; the next run restored a full-match cache,
-      # "compiled" `v8` in 2 seconds and died. It arms itself after the first
-      # green run, which means it would have broken the tag build.
-      #
-      # The expensive artifact — librusty_v8.a, 1-2h to build — is cached
-      # separately by actions/cache above and is unaffected. What this costs is
-      # ~12 minutes of crate compilation per leg, in parallel, on a workflow that
-      # runs on tags. That is the right trade for a release build that works.
+          # Homebrew has no Intel LLVM bottle; avoid building it from source.
+          LIBCLANG_PATH="$(dirname "$(xcrun --find clang)")/../lib"
+          test -f "$LIBCLANG_PATH/libclang.dylib"
+          echo "LIBCLANG_PATH=$LIBCLANG_PATH" >> "$GITHUB_ENV"
 
       - name: Build the NIF
         shell: bash
@@ -282,7 +103,7 @@ jobs:
             exit 1
           fi
           echo "Building with rustler feature $FEATURE"
-          cargo build --release --target ${{ matrix.target }}
+          cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Package NIF archive
         id: package-nif
@@ -309,9 +130,7 @@ jobs:
           # proves what the file about to be tarred was *built* with, which is
           # what the archive name claims. rustler stamps min_erts() into the NIF
           # entry struct (rustler-0.38.0 src/codegen_runtime.rs), so the string
-          # below is present iff the feature was on when this .so was compiled —
-          # and the build runs after a Swatinem/rust-cache restore, which can
-          # hand back an artifact compiled before the feature was set.
+          # below is present iff the feature was on when this .so was compiled.
           case "$NIF_VERSION" in
             2.15) MIN_ERTS="OTP-22.0" ;;
             2.16) MIN_ERTS="OTP-24.0" ;;
@@ -348,9 +167,11 @@ jobs:
 
           CHECKSUM=$(shasum -a 256 "$ARCHIVE_NAME" | cut -d ' ' -f 1)
 
-          echo "file-name=$ARCHIVE_NAME" >> $GITHUB_OUTPUT
-          echo "file-path=$ARCHIVE_NAME" >> $GITHUB_OUTPUT
-          echo "file-sha256=$CHECKSUM" >> $GITHUB_OUTPUT
+          {
+            echo "file-name=$ARCHIVE_NAME"
+            echo "file-path=$ARCHIVE_NAME"
+            echo "file-sha256=$CHECKSUM"
+          } >> "$GITHUB_OUTPUT"
           echo "=== Built: $ARCHIVE_NAME (sha256: $CHECKSUM) ==="
           ls -lh "$ARCHIVE_NAME"
 
@@ -403,7 +224,7 @@ jobs:
       - name: Extract project version
         shell: bash
         run: |
-          echo "PROJECT_VERSION=$(sed -n 's/.*@version "\([^"]*\)".*/\1/p' mix.exs | head -n1)" >> $GITHUB_ENV
+          echo "PROJECT_VERSION=$(sed -n 's/.*@version "\([^"]*\)".*/\1/p' mix.exs | head -n1)" >> "$GITHUB_ENV"
 
       # Every archive name takes its v{version} from mix.exs, never from the tag.
       # Tagging v0.4.1 on a commit whose mix.exs says 0.4.0 attaches four
@@ -424,7 +245,6 @@ jobs:
       - name: Download all NIF archives
         uses: actions/download-artifact@v4
         with:
-          # Excludes the v8-archive-* artifacts uploaded by build_v8.
           pattern: libtyrex-*.tar.gz
           merge-multiple: true
           path: /tmp/nif-archives

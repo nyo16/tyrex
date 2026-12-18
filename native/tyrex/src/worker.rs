@@ -61,15 +61,24 @@ fn op_apply(
     );
 }
 
+// Deno's file-based `esm` entries refer to paths on the build machine.
+// Our bridge isn't part of Deno's snapshot, so embed its source in the NIF.
+const BRIDGE_SPECIFIER: &str = "ext:extension/main.js";
+const BRIDGE: &[deno_core::ExtensionFileSource] = &[deno_core::ExtensionFileSource::new(
+    BRIDGE_SPECIFIER,
+    deno_core::ascii_str_include!("../extension/main.js"),
+)];
+
 deno_core::extension!(
     extension,
     ops = [op_apply],
-    esm_entry_point = "ext:extension/main.js",
-    esm = [dir "extension", "main.js"],
+    esm_entry_point = BRIDGE_SPECIFIER,
     options = { runtime_id: usize },
     state = |state, options| {
-        state.put(deno_runtime::ops::bootstrap::SnapshotOptions::default());
         state.put(RuntimeId(options.runtime_id));
+    },
+    customizer = |ext: &mut deno_core::Extension| {
+        ext.esm_files = std::borrow::Cow::Borrowed(BRIDGE);
     }
 );
 
@@ -93,8 +102,9 @@ deno_core::extension!(
 /// operator/guest boundary rather than the boundary itself. `deno_core` has a
 /// third load shape, `LoadInit::Side`, which resolves as
 /// `ResolutionKind::Import` with `is_dynamic_import: false`
-/// (`recursive_load.rs:202-204,248`) and is driven by the guest-facing
-/// `op_import_sync` (`ops_builtin.rs:511-523`) — so it would bypass both hooks.
+/// (`deno_core-0.414.0/modules/recursive_load.rs:213-215,292-294`) and is driven
+/// by the guest-facing `op_import_sync` (`ops_builtin.rs:729-743`) — so it would
+/// bypass both hooks.
 /// It is unreachable today only because deno's own `removeImportedOps()` strips
 /// that op from `Deno.core.ops`, an upstream invariant tyrex neither states nor
 /// pins. A `bootstrap_complete` latch does not care how a load is labelled or
@@ -435,7 +445,7 @@ const HEAP_LIMIT_SLACK_BYTES: usize = 8 * 1024 * 1024;
 /// Output is a different case and is NOT closed, because closing it would be
 /// theatre. `console.log` does not go through these rids: it reaches
 /// `op_print`, which writes to Rust's own `stdout()` directly
-/// (`deno_core-0.391.0/ops_builtin.rs:219-231`). Piping rid 1 would therefore
+/// (`deno_core-0.414.0/ops_builtin.rs:235-262`). Piping rid 1 would therefore
 /// stop `Deno.stdout.writeSync` while leaving a guest perfectly able to forge
 /// host output through `console.log` — half a fix, at the cost of the most
 /// useful debugging affordance JavaScript has. Output forging is inherent to
@@ -507,7 +517,7 @@ pub async fn new(
             deno_resolver::npm::NpmResolver<sys_traits::impls::RealSys>,
             sys_traits::impls::RealSys,
         > {
-            blob_store: Default::default(),
+            blob_store: deno_runtime::deno_web::BlobStore::default_arc(),
             broadcast_channel: Default::default(),
             compiled_wasm_module_store: Default::default(),
             feature_checker: Default::default(),
@@ -525,6 +535,9 @@ pub async fn new(
         },
         deno_runtime::worker::WorkerOptions {
             extensions: vec![extension::init(runtime_id)],
+            startup_snapshot: deno_snapshots::CLI_SNAPSHOT,
+            residual_lazy_js_sources: deno_snapshots::RESIDUAL_LAZY_JS,
+            residual_lazy_esm_sources: deno_snapshots::RESIDUAL_LAZY_ESM,
             create_params,
             stdio: guest_stdio(),
             ..Default::default()
@@ -592,9 +605,25 @@ pub async fn new(
     // the heap-allocated `Owned` arm a built `String` lands in. They stay two
     // `execute_script` calls rather than one concatenated `String` for exactly
     // that reason, and each failure now names which seal did not take.
+    // Deno 2.9 exposes desktop ops on the guest's internal op table. Tyrex
+    // has no desktop host; remove these before the main module can capture them.
     let sealed = worker.execute_script(
         "<anon>",
-        deno_core::ascii_str!("delete globalThis.Worker;").into(),
+        deno_core::ascii_str!(
+            r#""use strict";
+            delete globalThis.Worker;
+            {
+                const ops = Deno[Deno.internal].core.ops;
+                for (const name of Object.keys(ops)) {
+                    if (name.startsWith("op_desktop_")) delete ops[name];
+                }
+                delete ops.BrowserWindow;
+                delete ops.Dock;
+                delete ops.Notification;
+                delete ops.Tray;
+            }"#
+        )
+        .into(),
     );
     if let Err(err) = sealed {
         return Err(startup_error(

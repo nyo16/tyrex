@@ -6,12 +6,9 @@ on:
     branches:
       - master
 
-env:
-  V8_TAG: "v146.4.0"
-
 jobs:
   mix_test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       MIX_ENV: test
       TYREX_BUILD: "true"
@@ -31,98 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Cache V8 archive
-        id: v8-cache
-        uses: actions/cache@v4
-        with:
-          path: /tmp/v8-archives/librusty_v8_x86_64-unknown-linux-gnu.a
-          key: v8-archive-x86_64-unknown-linux-gnu-${{ env.V8_TAG }}-v4
-
-      - name: Install V8 build dependencies
-        if: steps.v8-cache.outputs.cache-hit != 'true'
+      - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            python3 ninja-build pkg-config libglib2.0-dev git
-          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
-          chmod +x /tmp/llvm.sh
-          sudo /tmp/llvm.sh 20
-          echo "LIBCLANG_PATH=/usr/lib/llvm-20/lib" >> $GITHUB_ENV
+          sudo apt-get install -y --no-install-recommends libclang-dev pkg-config libglib2.0-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.92.0
+          toolchain: 1.98.1
           components: rustfmt
-
-      - name: Clone rusty_v8
-        if: steps.v8-cache.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch ${{ env.V8_TAG }} --recurse-submodules \
-            https://github.com/denoland/rusty_v8.git /tmp/v8build
-
-      - name: Build V8 archive
-        if: steps.v8-cache.outputs.cache-hit != 'true'
-        working-directory: /tmp/v8build
-        run: |
-          export V8_FROM_SOURCE=1
-          export EXTRA_GN_ARGS="v8_monolithic=true v8_monolithic_for_shared_library=true"
-          echo "Building V8 for x86_64-unknown-linux-gnu"
-          echo "EXTRA_GN_ARGS=$EXTRA_GN_ARGS"
-
-          # Build will fail at bindgen step (Chromium libc++ headers incompatible
-          # with system libclang), but librusty_v8.a is produced before that.
-          cargo build --release --target x86_64-unknown-linux-gnu 2>&1 || true
-
-          ARCHIVE=$(find target/x86_64-unknown-linux-gnu/release/gn_out -name "librusty_v8.a" 2>/dev/null | head -1)
-          if [ -z "$ARCHIVE" ]; then
-            ARCHIVE=$(find target/release/gn_out -name "librusty_v8.a" 2>/dev/null | head -1)
-          fi
-          if [ -z "$ARCHIVE" ]; then
-            echo "ERROR: librusty_v8.a not found!"
-            find target/ -name "librusty_v8*" 2>/dev/null
-            exit 1
-          fi
-
-          # Note: .a may have TPOFF32 — linker resolves them when building .so
-          echo "=== V8 archive info ==="
-          ls -lh "$ARCHIVE"
-          TPOFF=$(readelf -r "$ARCHIVE" 2>/dev/null | grep -c TPOFF32 || true)
-          echo "TPOFF32 in archive: $TPOFF (will be resolved by linker)"
-
-          mkdir -p /tmp/v8-archives
-          cp "$ARCHIVE" /tmp/v8-archives/librusty_v8_x86_64-unknown-linux-gnu.a
-          ls -lh /tmp/v8-archives/librusty_v8_x86_64-unknown-linux-gnu.a
-
-      - name: Download pre-generated V8 bindings
-        run: |
-          BINDING_FILE="src_binding_release_x86_64-unknown-linux-gnu.rs"
-          curl -L -o /tmp/v8-archives/$BINDING_FILE \
-            "https://github.com/denoland/rusty_v8/releases/download/${{ env.V8_TAG }}/$BINDING_FILE"
-          ls -lh /tmp/v8-archives/$BINDING_FILE
-
-      - name: Configure V8 archive
-        run: |
-          echo "RUSTY_V8_ARCHIVE=/tmp/v8-archives/librusty_v8_x86_64-unknown-linux-gnu.a" >> $GITHUB_ENV
-          echo "RUSTY_V8_SRC_BINDING_PATH=/tmp/v8-archives/src_binding_release_x86_64-unknown-linux-gnu.rs" >> $GITHUB_ENV
-          # Ensure LIBCLANG_PATH is set even on cache hit
-          if [ -z "$LIBCLANG_PATH" ]; then
-            if [ ! -d "/usr/lib/llvm-20/lib" ]; then
-              sudo apt-get update
-              sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev
-              wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
-              chmod +x /tmp/llvm.sh
-              sudo /tmp/llvm.sh 20
-            fi
-            echo "LIBCLANG_PATH=/usr/lib/llvm-20/lib" >> $GITHUB_ENV
-          fi
-
-      # No Swatinem/rust-cache — see the long comment in release.yml. Same crate,
-      # same rusty_v8 build script, same failure mode: a restored cache replays a
-      # stale `-L` into a pruned OUT_DIR and the build dies with
-      # `could not find native static library rusty_v8`. This job has not hit it
-      # yet only because its first two runs failed before saving a cache, so the
-      # trap was never armed.
 
       - uses: erlef/setup-beam@v1
         with:

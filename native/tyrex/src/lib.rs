@@ -75,7 +75,7 @@ fn start_runtime(
         // V8 calls through an `extern "C"` trampoline: `op_apply`, the
         // `PermissionedModuleLoader` hooks (V8's dynamic-import host callback)
         // and the near-heap-limit closure
-        // (`deno_core-0.391.0/runtime/jsruntime.rs:2619-2631`). Unwinding out
+        // (`deno_core-0.414.0/runtime/jsruntime.rs:3142-3154`). Unwinding out
         // of `extern "C"` is `panic_cannot_unwind`, which aborts the OS
         // process before any handler runs — the `new Worker(...)` abort that
         // forced `delete globalThis.Worker` (see `worker::new`) was exactly
